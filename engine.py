@@ -36,8 +36,8 @@ class Yard:
     def clone(self):
         new = Yard(self.BLOCKS, self.BLOCK_TYPES, self.BLOCK_DISTANCES, self.STACKS, self.LEVELS)
         for bl in range(self.BLOCKS):
-            for st in range(self.STACKS):
-                new.grid[bl][st] = self.grid[bl][st][:]
+            for s in range(self.STACKS):
+                new.grid[bl][s] = self.grid[bl][s][:]
         return new
 
 
@@ -131,9 +131,9 @@ def place_container(yard, container, block, stack, level):
 def reshuffle_cost(yard):
     reshuffles = 0
     for bl in range(yard.BLOCKS):
-        for st in range(yard.STACKS):
+        for s in range(yard.STACKS):
             for le in range(1, yard.LEVELS):
-                upper, lower = yard.grid[bl][st][le], yard.grid[bl][st][le - 1]
+                upper, lower = yard.grid[bl][s][le], yard.grid[bl][s][le - 1]
                 if lower and upper and upper.departure > lower.departure:
                     reshuffles += 1
     return reshuffles
@@ -205,33 +205,63 @@ class Particle:
 def move_particle(pbest, gbest, arriving_containers, initial_yard, type_map, c1=0.4, c2=0.4):
     new_yard = initial_yard.clone()
     containers = arriving_containers.copy()
+
     containers.sort(key=lambda co: -co.departure)
+    # ==========================================
+    # O(1) HASH MAP OPTIMIZATION
+    # Instead of scanning the 3D grid 10,000 times, we scan it ONCE
+    # and map {container_id: (block, stack, level)}
+    # ==========================================
+    pbest_map = {}
+    if pbest:
+        pbest_map = {
+            pbest.grid[b][s][l].id: (b, s, l)
+            for b in range(pbest.BLOCKS)
+            for s in range(pbest.STACKS)
+            for l in range(pbest.LEVELS)
+            if pbest.grid[b][s][l] is not None
+        }
+
+    gbest_map = {}
+    if gbest:
+        gbest_map = {
+            gbest.grid[b][s][l].id: (b, s, l)
+            for b in range(gbest.BLOCKS)
+            for s in range(gbest.STACKS)
+            for l in range(gbest.LEVELS)
+            if gbest.grid[b][s][l] is not None
+        }
+    # ==========================================
 
     for container in containers:
         r, placed = random.random(), False
-        source = pbest if r < c1 else (gbest if r < c1 + c2 else None)
+        source_map = None
 
-        if source:
-            for b in range(new_yard.BLOCKS):
-                for s in range(new_yard.STACKS):
-                    for l in range(new_yard.LEVELS):
-                        c = source.grid[b][s][l]
-                        if c and c.id == container.id:
-                            if place_container(new_yard, container, b, s, l): placed = True
-                            break
-                    if placed: break
-                if placed: break
+        # Decide which memory to follow based on PSO probabilities
+        if r < c1:
+            source_map = pbest_map
+        elif r < c1 + c2:
+            source_map = gbest_map
 
+        # FAST LOOKUP: Instant placement attempt using the map
+        if source_map and container.id in source_map:
+            b, s, l = source_map[container.id]
+            if place_container(new_yard, container, b, s, l):
+                placed = True
+
+        # If it couldn't be placed (or if it's doing random exploration)
         if not placed:
             valid_blocks = type_map.get(container.type, [])
             attempts = 0
             while not placed and attempts < 100:
-                block, stack = random.choice(valid_blocks), random.randint(0, new_yard.STACKS - 1)
+                block = random.choice(valid_blocks)
+                stack = random.randint(0, new_yard.STACKS - 1)
                 for level in range(new_yard.LEVELS):
                     if place_container(new_yard, container, block, stack, level):
                         placed = True
                         break
                 attempts += 1
+
     return new_yard
 
 # --- MODIFIED: DPSO accepts w1 and w2 ---
