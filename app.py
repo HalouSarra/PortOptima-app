@@ -224,43 +224,57 @@ if run_btn:
         initial_distance = total_distance(base_yard)
 
         # ==========================================
-        # CAPACITY & FORCE PLACEMENT LOGIC
+        # CAPACITY & FORCE PLACEMENT LOGIC (PER TYPE)
         # ==========================================
         total_slots = base_yard.BLOCKS * base_yard.STACKS * base_yard.LEVELS
         occupied_slots = sum(1 for b in base_yard.grid for s in b for l in s if l is not None)
         empty_slots = total_slots - occupied_slots
         num_arriving = len(arriving_shipment)
 
-        st.write(f"**Capacity Check:** {empty_slots} Empty Slots available for {num_arriving} Arriving Containers.")
+        st.write(f"**Overall Capacity:** {empty_slots} Empty Slots available for {num_arriving} Arriving Containers.")
 
-        to_place = arriving_shipment
+        # 1. Count empty slots available for EACH container type
+        capacity_per_type = {}
+        for b in range(base_yard.BLOCKS):
+            b_type = base_yard.BLOCK_TYPES[b]
+            empty_in_block = sum(1 for s in base_yard.grid[b] for l in s if l is None)
+            capacity_per_type[b_type] = capacity_per_type.get(b_type, 0) + empty_in_block
+
+        # 2. Group arriving containers by type
+        arriving_by_type = {}
+        for c in arriving_shipment:
+            arriving_by_type.setdefault(c.type, []).append(c)
+
+        to_place = []
         leftovers = []
+        insufficient_types = []
 
-        if empty_slots < num_arriving:
+        # 3. Allocate containers based on specific type capacity
+        for c_type, containers in arriving_by_type.items():
+            available = capacity_per_type.get(c_type, 0)  # 0 if no blocks of this type exist
+
+            if available < len(containers):
+                insufficient_types.append(f"{c_type} (Needs {len(containers)}, Has {available})")
+                # Place only what we have room for, push the rest to leftovers
+                to_place.extend(containers[:available])
+                leftovers.extend(containers[available:])
+            else:
+                to_place.extend(containers)
+
+        # 4. Handle Force Placement
+        if leftovers:
             if not force_placement:
-                st.error(f"Insufficient space! You need {num_arriving - empty_slots} more slots.")
+                st.error(f"❌ Insufficient space for specific types: {', '.join(insufficient_types)}")
                 st.info(
-                    "💡 Tip: Check 'Force placement' in the sidebar to fill the remaining slots and export the unplaced containers to a new CSV.")
+                    "💡 Tip: Check 'Force placement' in the sidebar to fill the available slots and export the unplaced containers.")
                 st.stop()
             else:
                 st.warning(
-                    f"⚠️ Space is insufficient. Forcing placement of {empty_slots} containers. The remaining {num_arriving - empty_slots} will be exported.")
-                to_place = arriving_shipment[:empty_slots]
-                leftovers = arriving_shipment[empty_slots:]
-
-        # Type Compatibility Check
-        arriving_types = set(c.type for c in to_place)
-        yard_types = set(base_yard.BLOCK_TYPES)
-        missing_types = arriving_types - yard_types
-
-        if missing_types:
-            st.error(
-                f"❌ Yard Configuration Error: Arriving shipment contains {', '.join(missing_types)} containers, but you have no blocks configured for them!")
-            st.info(
-                "Please adjust your Yard Configuration in the sidebar to include at least one block for every arriving container type.")
-            st.stop()
+                    f"⚠️ Space is insufficient for: {', '.join(insufficient_types)}. Forcing placement. {len(leftovers)} unplaced containers will be exported.")
 
         st.success("Space and Type checks passed! Running DPSO...")
+
+        # ==========================================
 
         # 5. Run Engine
         progress_bar = st.progress(0)
